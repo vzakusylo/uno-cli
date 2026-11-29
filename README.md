@@ -150,10 +150,28 @@ contacting systemd:
 PLAN_ONLY=1 bash linux/setup-omarchy.sh
 ```
 
-```bash
-# on the Linux box, with the project in ~/uno-cli
-bash ~/uno-cli/linux/setup-omarchy.sh
-```
+The site allows only one session per username, so the same bot cannot run on
+Windows and Omarchy at the same time. Migrate in this order:
+
+1. On Windows, preview the retirement in PowerShell, then rerun with
+   `-Confirm` to stop `haaland`, `mbappe`, `ronaldo`, and `messi` and remove
+   the current user's `UnoBot-*.lnk` Startup shortcuts. Logs, profiles, and
+   `.cmd` launchers are left intact.
+
+   ```powershell
+   .\linux\teardown-windows.ps1
+   .\linux\teardown-windows.ps1 -Confirm
+   ```
+
+2. Only after the Windows bots have stopped, run setup on Omarchy to sign
+   those four in there:
+
+   ```bash
+   bash ~/uno-cli/linux/setup-omarchy.sh
+   ```
+
+`neymar`, `suarez`, `kane`, and `salah` have only ever run on Omarchy, so
+rerunning setup is safe for those four at any time.
 
 It installs the npm deps and Playwright's chromium, writes each bot's flags to
 `~/.config/uno-bots/<name>.env`, installs the `uno-bot@.service` template,
@@ -170,16 +188,6 @@ tail -f ~/uno-cli/logs/neymar.log          # what it sees at the table
 The bots use Playwright's bundled headless Chromium. Each service retains its
 `MemoryMax=1500M` limit and uses `CPUWeight=50` to yield CPU to other work
 under contention.
-
-After confirming the Omarchy bots are playing, preview Windows retirement in
-PowerShell, then rerun with `-Confirm` to stop the listed UNO Node processes
-and remove the current user's `UnoBot-*.lnk` Startup shortcuts. Logs,
-profiles, and `.cmd` launchers are left intact.
-
-```powershell
-.\linux\teardown-windows.ps1
-.\linux\teardown-windows.ps1 -Confirm
-```
 
 ## Two players from one machine
 
