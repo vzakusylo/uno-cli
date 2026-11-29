@@ -22,6 +22,7 @@ StandardOutput=append:%h/uno-cli/logs/%i.log
 StandardError=inherit
 # One headless Chromium each; keep a runaway from taking the box down.
 MemoryMax=1500M
+CPUWeight=50
 
 [Install]
 WantedBy=default.target

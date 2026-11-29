@@ -82,6 +82,9 @@ url · help · exit
 
 ## Unattended bot
 
+For an always-on deployment, the Omarchy services supersede the Windows
+per-bot `.cmd` launchers and `UnoBot-*.lnk` Startup shortcuts.
+
 `--bot` plays a whole match without you — it hosts (or joins) a table, marks
 itself ready, starts the game once a second player is seated, then plays every
 turn until someone wins the match, and exits.
@@ -105,8 +108,9 @@ how the stacking prompt was added.
 ## Two bots playing each other non-stop
 
 One bot hosts, the other keeps rejoining it; both loop until the hours run
-out. `run-haaland.cmd` and `run-mbappe.cmd` are exactly this pair (start the
-host first):
+out. The retained Windows launchers `run-haaland.cmd` and `run-mbappe.cmd`
+run this pair manually (start the host first); the Omarchy services supersede
+them for unattended use:
 
 ```bash
 node uno.js --user haaland --bot --hours 720 --forever --idle 600 --players 2
@@ -122,10 +126,9 @@ with an unhandled `ENOSPC`, and a "match" that ends within 20 seconds is
 treated as an empty cycle — the loop backs off progressively rather than
 spinning on a stale lobby entry. The launchers rotate their log past 20 MB.
 
-## Four bots on a Linux box (Omarchy)
+## Eight bots on a Linux box (Omarchy)
 
-`linux/setup-omarchy.sh` installs four bots as `systemd --user` services —
-two self-playing pairs:
+`linux/setup-omarchy.sh` installs all eight bots as `systemd --user` services:
 
 | bot | role |
 | --- | --- |
@@ -133,6 +136,19 @@ two self-playing pairs:
 | `suarez` | keeps rejoining neymar |
 | `kane` | hosts a 1v1 table |
 | `salah` | keeps rejoining kane |
+| `haaland` | hosts a 1v1 table |
+| `mbappe` | keeps rejoining haaland |
+| `ronaldo` | hosts a 4-player table and waits up to 30 minutes for humans |
+| `messi` | hosts a 4-player table and waits up to 30 minutes for humans |
+
+Edit `linux/bots.conf` to change the roster or flags. Use one `name|flags`
+entry per line; blank lines and lines beginning with `#` are ignored. Preview
+the flags and start order with Bash alone, without installing anything or
+contacting systemd:
+
+```bash
+PLAN_ONLY=1 bash linux/setup-omarchy.sh
+```
 
 ```bash
 # on the Linux box, with the project in ~/uno-cli
@@ -141,19 +157,29 @@ bash ~/uno-cli/linux/setup-omarchy.sh
 
 It installs the npm deps and Playwright's chromium, writes each bot's flags to
 `~/.config/uno-bots/<name>.env`, installs the `uno-bot@.service` template,
-enables linger so the bots survive logout, then starts the hosts before the
-guests. `Restart=always` brings a bot back after a crash, a site outage or a
-reboot — no logon shortcut needed, unlike the Windows side.
+enables linger so the bots survive logout, then starts hosts, waits 25 seconds,
+and starts guests (entries with `--join`). Enabled services start at boot,
+and `Restart=always` brings them back if they exit.
 
 ```bash
-systemctl --user stop 'uno-bot@*'          # stop all four
+systemctl --user stop 'uno-bot@*'          # stop all bots
 journalctl --user -u 'uno-bot@suarez' -f   # follow one
 tail -f ~/uno-cli/logs/neymar.log          # what it sees at the table
 ```
 
-`--chrome` is deliberately absent there: the box has no Google Chrome, so the
-bots use Playwright's bundled chromium. Each one is a headless browser, so
-budget roughly 1.5 GB of RAM for four (the unit caps each at that).
+The bots use Playwright's bundled headless Chromium. Each service retains its
+`MemoryMax=1500M` limit and uses `CPUWeight=50` to yield CPU to other work
+under contention.
+
+After confirming the Omarchy bots are playing, preview Windows retirement in
+PowerShell, then rerun with `-Confirm` to stop the listed UNO Node processes
+and remove the current user's `UnoBot-*.lnk` Startup shortcuts. Logs,
+profiles, and `.cmd` launchers are left intact.
+
+```powershell
+.\linux\teardown-windows.ps1
+.\linux\teardown-windows.ps1 -Confirm
+```
 
 ## Two players from one machine
 
