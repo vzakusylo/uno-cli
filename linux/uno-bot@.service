@@ -1,0 +1,27 @@
+[Unit]
+Description=UNO bot %i
+Documentation=https://github.com/vzakusylo/uno-cli
+After=network-online.target
+Wants=network-online.target
+# Don't let a crash-loop trip systemd's start limiter into giving up.
+# (This key belongs in [Unit]; systemd ignores it under [Service].)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/uno-cli
+# Per-bot flags: BOT_ARGS, written by setup-omarchy.sh
+EnvironmentFile=%h/.config/uno-bots/%i.env
+# Headless Chromium needs no display, but Playwright wants a writable home.
+Environment=HOME=%h
+ExecStart=/usr/bin/env bash -c 'exec node uno.js --user %i --headless --bot --hours 720 --forever $BOT_ARGS'
+# A bot that dies (crash, site outage, dropped network) comes straight back.
+Restart=always
+RestartSec=30
+StandardOutput=append:%h/uno-cli/logs/%i.log
+StandardError=inherit
+# One headless Chromium each; keep a runaway from taking the box down.
+MemoryMax=1500M
+
+[Install]
+WantedBy=default.target

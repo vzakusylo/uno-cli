@@ -32,6 +32,8 @@ Flags:
 | `--join <host>` | with `--bot`: join that player's table (otherwise host one) |
 | `--minutes <n>` | with `--bot`: give up after n minutes (default 15) |
 | `--idle <sec>` | with `--bot`: give up after n seconds without a turn (default 150 — raise it when the opponent is a human) |
+| `--hours <n>` | with `--bot`: marathon — play table after table for n hours, hosting or (with `--join`) rejoining that host |
+| `--forever` | with `--hours`: keep retrying instead of stopping after repeated failures |
 | `--color <name>` | colour to pick for wilds (default red) |
 | `--mode/--format/--players` | table settings when hosting |
 
@@ -99,6 +101,59 @@ time limit runs out. It is a *legal-move* bot, not a clever one.
 Any dialog it does not recognise is printed once with its buttons rather than
 clicked blindly; `UNO_DEBUG=1` additionally dumps that dialog's HTML, which is
 how the stacking prompt was added.
+
+## Two bots playing each other non-stop
+
+One bot hosts, the other keeps rejoining it; both loop until the hours run
+out. `run-haaland.cmd` and `run-mbappe.cmd` are exactly this pair (start the
+host first):
+
+```bash
+node uno.js --user haaland --bot --hours 720 --forever --idle 600 --players 2
+node uno.js --user mbappe  --bot --hours 720 --forever --idle 600 --join haaland
+```
+
+The guest fails harmlessly whenever the host is between tables, so `--forever`
+keeps it retrying every 15s instead of giving up after five misses.
+
+Two things make a month-long run survivable: a failed write to a redirected
+stdout (full disk, closed pipe) is swallowed instead of killing the process
+with an unhandled `ENOSPC`, and a "match" that ends within 20 seconds is
+treated as an empty cycle — the loop backs off progressively rather than
+spinning on a stale lobby entry. The launchers rotate their log past 20 MB.
+
+## Four bots on a Linux box (Omarchy)
+
+`linux/setup-omarchy.sh` installs four bots as `systemd --user` services —
+two self-playing pairs:
+
+| bot | role |
+| --- | --- |
+| `neymar` | hosts a 1v1 table |
+| `suarez` | keeps rejoining neymar |
+| `kane` | hosts a 1v1 table |
+| `salah` | keeps rejoining kane |
+
+```bash
+# on the Linux box, with the project in ~/uno-cli
+bash ~/uno-cli/linux/setup-omarchy.sh
+```
+
+It installs the npm deps and Playwright's chromium, writes each bot's flags to
+`~/.config/uno-bots/<name>.env`, installs the `uno-bot@.service` template,
+enables linger so the bots survive logout, then starts the hosts before the
+guests. `Restart=always` brings a bot back after a crash, a site outage or a
+reboot — no logon shortcut needed, unlike the Windows side.
+
+```bash
+systemctl --user stop 'uno-bot@*'          # stop all four
+journalctl --user -u 'uno-bot@suarez' -f   # follow one
+tail -f ~/uno-cli/logs/neymar.log          # what it sees at the table
+```
+
+`--chrome` is deliberately absent there: the box has no Google Chrome, so the
+bots use Playwright's bundled chromium. Each one is a headless browser, so
+budget roughly 1.5 GB of RAM for four (the unit caps each at that).
 
 ## Two players from one machine
 
