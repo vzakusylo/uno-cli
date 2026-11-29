@@ -45,12 +45,16 @@ uno.js — drive uno-special-edition.com from the command line
   --user <name>       username to log in with            (required)
   --pass <password>   password, if the account has one
   --headless          no visible browser window
+  --chrome            use the installed Google Chrome, not bundled Chromium
   --slow <ms>         slow-motion between actions        (default 40)
   --exec "a; b; c"    run commands then exit
   --keep              with --exec or --bot, drop into the prompt afterwards
 
   --bot               unattended: take a table and play the match out
     --join <host>       join that player's table (otherwise host one)
+    --hours <n>         marathon: play table after table for n hours
+                        (hosting, or rejoining --join's table)
+    --forever           with --hours: never stop on repeated failures
     --minutes <n>       give up after n minutes          (default 15)
     --idle <sec>        give up after n seconds with no turn (default 150)
     --color <name>      colour to pick for wilds         (default red)
@@ -63,6 +67,14 @@ Type 'help' at the prompt for the command list.
 if (!argv.user) { console.error('error: --user <name> is required (see --help)'); process.exit(1); }
 
 const USER = String(argv.user);
+// The site's own rule: letters and digits only, 10 characters at most.
+if (!/^[A-Za-z0-9]{1,10}$/.test(USER)) {
+  console.error(
+    `error: "${USER}" is not a username this site accepts.\n` +
+    '  Letters and numbers only — no spaces, hyphens or punctuation — and at most 10 characters.'
+  );
+  process.exit(1);
+}
 const PASS = argv.pass ? String(argv.pass) : '';
 const PROFILE = path.join(ROOT, '.profiles', USER.replace(/[^a-z0-9_-]/gi, '_'));
 
@@ -76,6 +88,12 @@ const c = {
   y: (s) => `\x1b[33m${s}\x1b[0m`,
   c: (s) => `\x1b[36m${s}\x1b[0m`,
 };
+// When stdout is a file (an unattended run redirects it), a failed write —
+// a full disk, a closed pipe — is emitted as an 'error' event that would
+// otherwise be unhandled and kill the process mid-game. Losing a log line is
+// better than losing the bot.
+for (const s of [process.stdout, process.stderr]) s.on('error', () => {});
+
 const log = (...a) => console.log(...a);
 const info = (...a) => console.log(c.c('·'), ...a);
 const ok = (...a) => console.log(c.g('✓'), ...a);
@@ -450,7 +468,10 @@ class Uno {
           idleSince = Date.now();
         }
         await sleep(delay);
-        if (Date.now() - idleSince > 180000) { warn('bot: nobody joined, stopping'); return; }
+        if (Date.now() - idleSince > idleMs) {
+          warn(`bot: nobody joined within ${Math.round(idleMs / 60000)} min, stopping (raise it with --idle)`);
+          return;
+        }
         continue;
       }
 
@@ -487,6 +508,68 @@ class Uno {
       await sleep(delay);
     }
     warn('bot: time limit reached');
+  }
+
+  /**
+   * Keep playing for `hours`: host a table, play whoever joins to the end of
+   * the match, then open a fresh table and do it again. Survives dropped
+   * tables and one-off errors; gives up only on repeated failures.
+   */
+  async marathon({ hours = 24, color = 'red', idleMs = 1800000, table = {},
+                   join = null, retries = 5 } = {}) {
+    const deadline = Date.now() + hours * 3600 * 1000;
+    let played = 0, failures = 0;
+
+    info(join
+      ? `marathon: joining ${join}'s tables for ${hours}h (until ${new Date(deadline).toLocaleString()})`
+      : `marathon: hosting tables for ${hours}h (until ${new Date(deadline).toLocaleString()})`);
+
+    let spins = 0;
+    while (Date.now() < deadline) {
+      const left = deadline - Date.now();
+      const cycleStart = Date.now();
+      try {
+        if (join) {
+          await this.join(join);
+          await this.seat();
+        } else {
+          await this.create(table);
+        }
+        // One match at a time; never run past the overall deadline.
+        await this.playout({
+          maxMs: Math.min(left, 90 * 60 * 1000),
+          color, host: !join,
+          idleMs: Math.min(idleMs, left),
+        });
+        // A match that "finished" in seconds was never a match — a stale
+        // lobby entry, or a host that vanished. Counting those spins the loop
+        // (and the log) at full speed, so back off instead.
+        if (Date.now() - cycleStart < 20000) {
+          spins++;
+          if (spins % 10 === 0) warn(`marathon: ${spins} empty cycles — waiting for a real table`);
+          await sleep(Math.min(15000 * spins, 120000));
+        } else {
+          played++;
+          spins = 0;
+        }
+        failures = 0;
+      } catch (e) {
+        failures++;
+        fail(`marathon: ${e.message.split('\n')[0]}`);
+        // A guest whose host is between tables fails often and harmlessly, so
+        // it waits and keeps looking instead of giving up after a few misses.
+        if (retries && failures >= retries) {
+          fail(`marathon: ${failures} failures in a row, stopping`); break;
+        }
+        await sleep(15000);
+      }
+      if (Date.now() >= deadline) break;
+      await this.leave().catch(() => {});
+      await this.goto('/').catch(() => {});
+      await sleep(3000);
+      info(`marathon: ${played} table(s) done, ${Math.round((deadline - Date.now()) / 60000)} min left`);
+    }
+    ok(`marathon finished — ${played} table(s) played`);
   }
 
   /** Read win/lose text off the board, if the round or match is over. */
@@ -749,6 +832,9 @@ async function run(uno, line) {
 async function main() {
   fs.mkdirSync(PROFILE, { recursive: true });
   const ctx = await chromium.launchPersistentContext(PROFILE, {
+    // --chrome uses the Google Chrome installed on this machine instead of
+    // Playwright's bundled Chromium (still its own profile, not yours).
+    ...(argv.chrome ? { channel: 'chrome' } : {}),
     headless: !!argv.headless,
     slowMo: Number(argv.slow ?? 40),
     viewport: { width: 1280, height: 900 },
@@ -767,7 +853,21 @@ async function main() {
     const minutes = Number(argv.minutes) || 15;
     // Humans think slowly; give a real opponent plenty of rope.
     const idleMs = (Number(argv.idle) || 150) * 1000;
-    if (argv.join && argv.join !== true) {
+    if (argv.hours) {
+      await uno.marathon({
+        hours: Number(argv.hours) || 24,
+        color, idleMs,
+        // With --join the bot is the guest: it keeps rejoining that host's
+        // table instead of opening its own.
+        join: argv.join && argv.join !== true ? String(argv.join) : null,
+        retries: argv.forever ? 0 : 5,
+        table: {
+          mode: argv.mode ? String(argv.mode) : 'Classic',
+          format: argv.format ? String(argv.format) : '1v1',
+          players: argv.players ? String(argv.players) : '2',
+        },
+      });
+    } else if (argv.join && argv.join !== true) {
       await uno.join(String(argv.join));
       await uno.seat();
       await uno.playout({ maxMs: minutes * 60000, color, host: false, idleMs });

@@ -32,6 +32,8 @@ Flags:
 | `--join <host>` | with `--bot`: join that player's table (otherwise host one) |
 | `--minutes <n>` | with `--bot`: give up after n minutes (default 15) |
 | `--idle <sec>` | with `--bot`: give up after n seconds without a turn (default 150 — raise it when the opponent is a human) |
+| `--hours <n>` | with `--bot`: marathon — play table after table for n hours, hosting or (with `--join`) rejoining that host |
+| `--forever` | with `--hours`: keep retrying instead of stopping after repeated failures |
 | `--color <name>` | colour to pick for wilds (default red) |
 | `--mode/--format/--players` | table settings when hosting |
 
@@ -80,6 +82,9 @@ url · help · exit
 
 ## Unattended bot
 
+For an always-on deployment, the Omarchy services supersede the Windows
+per-bot `.cmd` launchers and `UnoBot-*.lnk` Startup shortcuts.
+
 `--bot` plays a whole match without you — it hosts (or joins) a table, marks
 itself ready, starts the game once a second player is seated, then plays every
 turn until someone wins the match, and exits.
@@ -99,6 +104,90 @@ time limit runs out. It is a *legal-move* bot, not a clever one.
 Any dialog it does not recognise is printed once with its buttons rather than
 clicked blindly; `UNO_DEBUG=1` additionally dumps that dialog's HTML, which is
 how the stacking prompt was added.
+
+## Two bots playing each other non-stop
+
+One bot hosts, the other keeps rejoining it; both loop until the hours run
+out. The retained Windows launchers `run-haaland.cmd` and `run-mbappe.cmd`
+run this pair manually (start the host first); the Omarchy services supersede
+them for unattended use:
+
+```bash
+node uno.js --user haaland --bot --hours 720 --forever --idle 600 --players 2
+node uno.js --user mbappe  --bot --hours 720 --forever --idle 600 --join haaland
+```
+
+The guest fails harmlessly whenever the host is between tables, so `--forever`
+keeps it retrying every 15s instead of giving up after five misses.
+
+Two things make a month-long run survivable: a failed write to a redirected
+stdout (full disk, closed pipe) is swallowed instead of killing the process
+with an unhandled `ENOSPC`, and a "match" that ends within 20 seconds is
+treated as an empty cycle — the loop backs off progressively rather than
+spinning on a stale lobby entry. The launchers rotate their log past 20 MB.
+
+## Eight bots on a Linux box (Omarchy)
+
+`linux/setup-omarchy.sh` installs all eight bots as `systemd --user` services:
+
+| bot | role |
+| --- | --- |
+| `neymar` | hosts a 1v1 table |
+| `suarez` | keeps rejoining neymar |
+| `kane` | hosts a 1v1 table |
+| `salah` | keeps rejoining kane |
+| `haaland` | hosts a 1v1 table |
+| `mbappe` | keeps rejoining haaland |
+| `ronaldo` | hosts a 4-player table and waits up to 30 minutes for humans |
+| `messi` | hosts a 4-player table and waits up to 30 minutes for humans |
+
+Edit `linux/bots.conf` to change the roster or flags. Use one `name|flags`
+entry per line; blank lines and lines beginning with `#` are ignored. Preview
+the flags and start order with Bash alone, without installing anything or
+contacting systemd:
+
+```bash
+PLAN_ONLY=1 bash linux/setup-omarchy.sh
+```
+
+The site allows only one session per username, so the same bot cannot run on
+Windows and Omarchy at the same time. Migrate in this order:
+
+1. On Windows, preview the retirement in PowerShell, then rerun with
+   `-Confirm` to stop `haaland`, `mbappe`, `ronaldo`, and `messi` and remove
+   the current user's `UnoBot-*.lnk` Startup shortcuts. Logs, profiles, and
+   `.cmd` launchers are left intact.
+
+   ```powershell
+   .\linux\teardown-windows.ps1
+   .\linux\teardown-windows.ps1 -Confirm
+   ```
+
+2. Only after the Windows bots have stopped, run setup on Omarchy to sign
+   those four in there:
+
+   ```bash
+   bash ~/uno-cli/linux/setup-omarchy.sh
+   ```
+
+`neymar`, `suarez`, `kane`, and `salah` have only ever run on Omarchy, so
+rerunning setup is safe for those four at any time.
+
+It installs the npm deps and Playwright's chromium, writes each bot's flags to
+`~/.config/uno-bots/<name>.env`, installs the `uno-bot@.service` template,
+enables linger so the bots survive logout, then starts hosts, waits 25 seconds,
+and starts guests (entries with `--join`). Enabled services start at boot,
+and `Restart=always` brings them back if they exit.
+
+```bash
+systemctl --user stop 'uno-bot@*'          # stop all bots
+journalctl --user -u 'uno-bot@suarez' -f   # follow one
+tail -f ~/uno-cli/logs/neymar.log          # what it sees at the table
+```
+
+The bots use Playwright's bundled headless Chromium. Each service retains its
+`MemoryMax=1500M` limit and uses `CPUWeight=50` to yield CPU to other work
+under contention.
 
 ## Two players from one machine
 
