@@ -35,6 +35,11 @@ Flags:
 | `--hours <n>` | with `--bot`: marathon — play table after table for n hours, hosting or (with `--join`) rejoining that host |
 | `--forever` | with `--hours`: keep retrying instead of stopping after repeated failures |
 | `--color <name>` | colour to pick for wilds (default red) |
+| `--strategy <name>` | play one of the twelve strategies; defaults to the bot's own username when that names one, `none` turns it off |
+| `--strategies` | print the strategy table and exit |
+| `--chat` | talk in the table chat (off by default) |
+| `--llm <url>` | write chat lines with an ollama server, e.g. `http://127.0.0.1:11434` |
+| `--llm-model <id>` | model for `--llm` (default `qwen3-vl:4b-instruct`) |
 | `--mode/--format/--players` | table settings when hosting |
 
 The browser profile is kept in `.profiles/<user>`, so the login survives
@@ -104,6 +109,105 @@ time limit runs out. It is a *legal-move* bot, not a clever one.
 Any dialog it does not recognise is printed once with its buttons rather than
 clicked blindly; `UNO_DEBUG=1` additionally dumps that dialog's HTML, which is
 how the stacking prompt was added.
+
+## The twelve strategy bots
+
+[strategies.js](strategies.js) carries the strategies from Axelrod's
+prisoner's-dilemma tournaments, mapped onto UNO:
+
+- **defect** = play an attack card (+2, +4, skip, reverse)
+- **cooperate** = play a plain number card or a bare wild, or draw
+
+so "the opponent defected" means somebody played an attack card. Each bot sees
+only that one bit of history, as in the original tournaments.
+
+The usernames are codenames — nothing in the name says outright what it does,
+though each is a tell once you know the strategy:
+
+| codename | strategy | the tell |
+| --- | --- | --- |
+| `twicebit` | Tit for Two Tats | bitten twice before it bites back |
+| `coinflip` | Random | the name is the whole strategy |
+| `elephant` | Friedman (grim trigger) | an elephant never forgets |
+| `slyecho` | Joss | a mirror with a sly streak |
+| `roundfifty` | Graaskamp | the number is the round it turns on you |
+| `withheld` | Name Withheld | seventy-seven lines of nobody-knows-what |
+| `echoback` | Tit for Tat | it only gives back what it got |
+| `firstpoke` | Tester | it opens with a poke to see what you do |
+| `sunshine` | Always Cooperate | relentlessly pleasant |
+| `nightfall` | Always Defect | nothing good happens after dark |
+| `fastburn` | Harrington | burns bright, burns out |
+| `kindecho` | Generous Tit for Tat | a mirror that forgives one in ten |
+
+```bash
+node uno.js --strategies                   # print the table above
+node uno.js --user nightfall --bot --chat  # plays Always Defect, name says so
+node uno.js --user alice --bot --strategy kindecho   # or pick one explicitly
+```
+
+A bot plays the strategy its own username names, with no flag needed. The
+posture it chose each turn is printed beside the hand count, so a log shows a
+strategy turning:
+
+```
+top green skip · 2 cards in hand · mild
+nightfall played skip turn. echoback was skipped
+top red skip · 3 cards in hand · attack       <- Tit for Tat retaliating
+✓ said: rude! (fair, but rude)
+```
+
+`echo` would have been the obvious codename for Tit for Tat, but that name is
+taken on the site — `node tools/check-names.mjs` checks a list of names against
+the real login screen before you build a roster on them.
+
+`linux/bots-strategy.conf` is a twelve-bot roster for `setup-omarchy.sh`: six
+self-playing pairs, each a matchup worth watching (the mirror against the
+brute, forgiveness against a sneak, the grim trigger against a coin flip).
+
+## Table chat
+
+With `--chat` a bot talks at the table — [chat.js](chat.js). Two rules are
+built in:
+
+- **It says it is a bot.** The opening line discloses it, so nobody at the
+  table is talking to something they take for a person.
+- **It states no facts.** A bot has no idea what happened today, so it asks
+  open questions about games instead of inventing news at strangers.
+
+Volume is capped at one line per 45 seconds and six per match, which keeps it
+from reading as spam. It greets the table, reacts when it takes a penalty or
+lands one, drops in small talk every seventh turn, and says gg at the end.
+
+`--llm http://127.0.0.1:11434` writes those lines with a local ollama model
+instead of the canned ones, falling back to canned on any error. ollama binds
+localhost only, so this is for bots running *on* the machine with ollama — on
+omarchy, not for a Windows bot reaching across the network.
+
+## Scores and the private scoreboard
+
+Every finished match appends a line to `logs/scores.jsonl`: bot, strategy,
+result, turns, opponents and the chat it produced. A match that ends without a
+winner (time limit, table closed) is recorded too, so nothing said is lost.
+[scores.js](scores.js) reads it back and tallies win rates.
+
+```bash
+node tools/build-score-page.mjs     # -> reports/scoreboard.html
+```
+
+The page asks for a password before it shows anything. That hides the contents
+from a glance and nothing more: it is a static file, so whoever can open it can
+read its source and the data inside. What keeps it private is not sharing it.
+
+## Sending a summary to omarchy
+
+```powershell
+.\tools\summarize-to-omarchy.ps1
+```
+
+Builds a digest of the scores and recent table chat, scps it to
+`~/uno-cli/reports/` on omarchy, and has the small local model there write the
+prose summary. The model runs over SSH rather than being called from Windows,
+because ollama listens on localhost only — nothing on the box needs changing.
 
 ## Two bots playing each other non-stop
 

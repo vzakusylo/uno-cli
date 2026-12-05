@@ -17,6 +17,12 @@ import readline from 'node:readline';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import {
+  STRATEGIES, STRATEGY_NAMES, resolveStrategy, newHistory, observe,
+  chooseCard, readOpponent, isAttack,
+} from './strategies.js';
+import { Chatter, LlmVoice } from './chat.js';
+import { record as recordScore } from './scores.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const BASE = 'https://www.uno-special-edition.com';
@@ -58,12 +64,27 @@ uno.js — drive uno-special-edition.com from the command line
     --minutes <n>       give up after n minutes          (default 15)
     --idle <sec>        give up after n seconds with no turn (default 150)
     --color <name>      colour to pick for wilds         (default red)
+    --strategy <name>   play one of the twelve strategies (default: the
+                        bot's own username, if that names one)
+    --chat              talk in the table chat (off by default)
+    --llm <url>         write chat lines with an ollama server, e.g.
+                        http://omarchy:11434 (falls back to canned lines)
+    --llm-model <id>    model for --llm      (default qwen3-vl:4b-instruct)
     --mode/--format/--players   table settings when hosting
 
 Type 'help' at the prompt for the command list.
 `);
   process.exit(0);
 }
+
+if (argv.strategies) {
+  console.log('\nTwelve strategies. The username is the codename;\nthe strategy it stands for is on the right.\n');
+  for (const [name, s] of Object.entries(STRATEGIES))
+    console.log(`  ${name.padEnd(11)} ${s.label.padEnd(24)} ${s.hint}`);
+  console.log('');
+  process.exit(0);
+}
+
 if (!argv.user) { console.error('error: --user <name> is required (see --help)'); process.exit(1); }
 
 const USER = String(argv.user);
@@ -436,11 +457,14 @@ class Uno {
    * auto-play prompt and whatever end-of-round screens come up.
    */
   async playout({ maxMs = 15 * 60 * 1000, color = 'red', delay = 900, host = false,
-                  idleMs = 150000 } = {}) {
+                  idleMs = 150000, strategy = null, chatter = null } = {}) {
     const t0 = Date.now();
     let idleSince = Date.now();
     let lastSeen = '';
     const seenLog = new Set();
+    const h = newHistory();
+    if (strategy) info(`strategy: ${strategy.key} (${strategy.label})`);
+    const me = USER;
 
     const note = (s) => {
       for (const line of s.activity || []) {
@@ -478,14 +502,23 @@ class Uno {
       if (s.screen !== 'game') {
         // Back in the lobby (or elsewhere) — the table is over for us.
         info('bot: no longer at a table, stopping');
+        if (h.round) await this.logMatch({ s, done: 'table ended without a result', strategy, chatter, rounds: h.round });
         return;
       }
 
       note(s);
 
+      // Greet the table once, which is also where the bot says it is one.
+      if (chatter && !chatter.greeted) await chatter.hello();
+
       // Match or round decided?
       const done = this.matchResult(s);
-      if (done) { ok(`bot: ${done}`); return; }
+      if (done) {
+        ok(`bot: ${done}`);
+        if (chatter) await chatter.goodbye();
+        await this.logMatch({ s, done, strategy, chatter, rounds: h.round });
+        return;
+      }
 
       if (!s.yourTurn) {
         if (Date.now() - idleSince > idleMs) {
@@ -497,9 +530,35 @@ class Uno {
       }
       idleSince = Date.now();
 
-      const card = s.hand.find((h) => h.playable);
+      // What did the others just do to us, and how do we stand?
+      const { aggressive } = readOpponent(s.activity, me);
+      const others = (s.seats || []).filter((x) => !x.self)
+        .map((x) => parseInt(x.cards, 10)).filter(Number.isFinite);
+      observe(h, {
+        aggressive,
+        myCards: s.hand.length,
+        fewestOther: others.length ? Math.min(...others) : s.hand.length,
+      });
+
+      const posture = strategy ? strategy.posture(h) : 'mild';
+      const card = strategy
+        ? chooseCard(s.hand, posture)
+        : s.hand.find((x) => x.playable);
+
       const sig = `${s.topCard}|${s.hand.length}`;
-      if (sig !== lastSeen) { log(c.d(`  top ${s.topCard} · ${s.hand.length} cards in hand`)); lastSeen = sig; }
+      if (sig !== lastSeen) {
+        log(c.d(`  top ${s.topCard} · ${s.hand.length} cards in hand`
+          + (strategy ? ` · ${posture}` : '')));
+        lastSeen = sig;
+      }
+
+      if (chatter) {
+        // Talk when something happened, otherwise drop in small talk. The
+        // Chatter's own limits keep this from becoming a monologue.
+        if (aggressive) await chatter.reactToHit();
+        else if (card && isAttack(card.name)) await chatter.reactToOwnHit();
+        else if (h.round % 7 === 0) await chatter.smallTalk((s.chat || []).join('\n'));
+      }
 
       try {
         if (card) await this.play(String(card.i), color);
@@ -508,6 +567,9 @@ class Uno {
       await sleep(delay);
     }
     warn('bot: time limit reached');
+    // Still record it: the turns played and anything said are worth keeping.
+    if (h.round) await this.logMatch({ s: await this.state().catch(() => ({})),
+      done: 'stopped at the time limit', strategy, chatter, rounds: h.round });
   }
 
   /**
@@ -516,7 +578,7 @@ class Uno {
    * tables and one-off errors; gives up only on repeated failures.
    */
   async marathon({ hours = 24, color = 'red', idleMs = 1800000, table = {},
-                   join = null, retries = 5 } = {}) {
+                   join = null, retries = 5, strategy = null, chatter = null } = {}) {
     const deadline = Date.now() + hours * 3600 * 1000;
     let played = 0, failures = 0;
 
@@ -540,6 +602,7 @@ class Uno {
           maxMs: Math.min(left, 90 * 60 * 1000),
           color, host: !join,
           idleMs: Math.min(idleMs, left),
+          strategy, chatter,
         });
         // A match that "finished" in seconds was never a match — a stale
         // lobby entry, or a host that vanished. Counting those spins the loop
@@ -577,6 +640,35 @@ class Uno {
     const hay = [s.feedback, s.heading, ...(s.activity || []).slice(-3)].filter(Boolean).join(' ');
     const m = hay.match(/[^.!]*\b(wins the game|won the game|wins the match|final standings|game over)\b[^.!]*/i);
     return m ? m[0].trim() : null;
+  }
+
+  /**
+   * Write one line to logs/scores.jsonl for a finished match, with the chat
+   * the bot produced. Never throws: bookkeeping must not end a marathon.
+   */
+  async logMatch({ s = {}, done = '', strategy = null, chatter = null, rounds = 0 } = {}) {
+    try {
+      // "Game ended! Players that won the game: MBAPPE" — are we in that list?
+      const winners = (done.match(/won the game:\s*(.+)$/i)?.[1] || '')
+        .split(/[,/]| and /i).map((x) => x.trim().toLowerCase()).filter(Boolean);
+      const won = winners.length ? winners.includes(USER.toLowerCase()) : null;
+
+      const row = await recordScore({
+        bot: USER,
+        strategy: strategy?.key || null,
+        label: strategy?.label || null,
+        result: done,
+        won,
+        rounds,
+        opponents: (s.seats || []).filter((x) => !x.self).map((x) => x.name).filter(Boolean),
+        chatLines: chatter?.transcript.length || 0,
+        chat: chatter?.transcript || [],
+      });
+      info(`scored: ${won === true ? 'win' : won === false ? 'loss' : 'result unclear'}`
+        + ` after ${rounds} turns`);
+      chatter?.nextMatch();
+      return row;
+    } catch { return null; }
   }
 
   /**
@@ -853,6 +945,26 @@ async function main() {
     const minutes = Number(argv.minutes) || 15;
     // Humans think slowly; give a real opponent plenty of rope.
     const idleMs = (Number(argv.idle) || 150) * 1000;
+
+    // A bot named after a strategy plays it without being told to; --strategy
+    // overrides, and --strategy none turns it off.
+    const wanted = argv.strategy === undefined ? USER : String(argv.strategy);
+    const strategy = wanted === 'none' ? null : resolveStrategy(wanted);
+    if (argv.strategy && argv.strategy !== 'none' && !strategy)
+      warn(`no strategy called "${argv.strategy}" — see --strategies`);
+
+    const chatter = argv.chat
+      ? new Chatter({
+          send: (m) => uno.chat(m),
+          llm: argv.llm && argv.llm !== true
+            ? new LlmVoice({
+                url: String(argv.llm),
+                model: argv['llm-model'] ? String(argv['llm-model']) : undefined,
+              })
+            : null,
+        })
+      : null;
+
     if (argv.hours) {
       await uno.marathon({
         hours: Number(argv.hours) || 24,
@@ -861,6 +973,7 @@ async function main() {
         // table instead of opening its own.
         join: argv.join && argv.join !== true ? String(argv.join) : null,
         retries: argv.forever ? 0 : 5,
+        strategy, chatter,
         table: {
           mode: argv.mode ? String(argv.mode) : 'Classic',
           format: argv.format ? String(argv.format) : '1v1',
@@ -870,14 +983,14 @@ async function main() {
     } else if (argv.join && argv.join !== true) {
       await uno.join(String(argv.join));
       await uno.seat();
-      await uno.playout({ maxMs: minutes * 60000, color, host: false, idleMs });
+      await uno.playout({ maxMs: minutes * 60000, color, host: false, idleMs, strategy, chatter });
     } else {
       await uno.create({
         mode: argv.mode ? String(argv.mode) : 'Classic',
         format: argv.format ? String(argv.format) : '1v1',
         players: argv.players ? String(argv.players) : '2',
       });
-      await uno.playout({ maxMs: minutes * 60000, color, host: true, idleMs });
+      await uno.playout({ maxMs: minutes * 60000, color, host: true, idleMs, strategy, chatter });
     }
     if (!argv.keep) { await ctx.close(); return; }
   }
