@@ -583,7 +583,8 @@ class Uno {
    * tables and one-off errors; gives up only on repeated failures.
    */
   async marathon({ hours = 24, color = 'red', idleMs = 1800000, table = {},
-                   join = null, retries = 5, strategy = null, chatter = null } = {}) {
+                   join = null, retries = 5, strategy = null, chatter = null,
+                   delay = 900 } = {}) {
     const deadline = Date.now() + hours * 3600 * 1000;
     let played = 0, failures = 0;
 
@@ -607,7 +608,7 @@ class Uno {
           maxMs: Math.min(left, 90 * 60 * 1000),
           color, host: !join,
           idleMs: Math.min(idleMs, left),
-          strategy, chatter,
+          strategy, chatter, delay,
         });
         // A match that "finished" in seconds was never a match — a stale
         // lobby entry, or a host that vanished. Counting those spins the loop
@@ -950,6 +951,9 @@ async function main() {
     const minutes = Number(argv.minutes) || 15;
     // Humans think slowly; give a real opponent plenty of rope.
     const idleMs = (Number(argv.idle) || 150) * 1000;
+    // How often the bot reads the board. Every poll is a DOM scrape, so on a
+    // box running many bots this is the dial that matters for CPU.
+    const delay = Number(argv.delay) || 900;
 
     // A bot named after a strategy plays it without being told to; --strategy
     // overrides, and --strategy none turns it off.
@@ -988,14 +992,14 @@ async function main() {
     } else if (argv.join && argv.join !== true) {
       await uno.join(String(argv.join));
       await uno.seat();
-      await uno.playout({ maxMs: minutes * 60000, color, host: false, idleMs, strategy, chatter });
+      await uno.playout({ maxMs: minutes * 60000, color, host: false, idleMs, strategy, chatter, delay });
     } else {
       await uno.create({
         mode: argv.mode ? String(argv.mode) : 'Classic',
         format: argv.format ? String(argv.format) : '1v1',
         players: argv.players ? String(argv.players) : '2',
       });
-      await uno.playout({ maxMs: minutes * 60000, color, host: true, idleMs, strategy, chatter });
+      await uno.playout({ maxMs: minutes * 60000, color, host: true, idleMs, strategy, chatter, delay });
     }
     if (!argv.keep) { await ctx.close(); return; }
   }

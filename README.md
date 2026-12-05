@@ -38,6 +38,7 @@ Flags:
 | `--strategy <name>` | play one of the twelve strategies; defaults to the bot's own username when that names one, `none` turns it off |
 | `--strategies` | print the strategy table and exit |
 | `--chat` | talk in the table chat (off by default) |
+| `--delay <ms>` | how often the bot reads the board (default 900). Every poll is a DOM scrape, so this is the dial that matters when many bots share a machine |
 | `--llm <url>` | write chat lines with an ollama server, e.g. `http://127.0.0.1:11434` |
 | `--llm-model <id>` | model for `--llm` (default `qwen3-vl:4b-instruct`) |
 | `--mode/--format/--players` | table settings when hosting |
