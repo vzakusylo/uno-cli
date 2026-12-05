@@ -184,6 +184,9 @@ instead of the canned ones, falling back to canned on any error. ollama binds
 localhost only, so this is for bots running *on* the machine with ollama — on
 omarchy, not for a Windows bot reaching across the network.
 
+The 12-bot roster uses canned chat: even a 135M model took 30–60 seconds or
+timed out on the loaded two-core box, against a 5-second reply budget.
+
 After three consecutive failures or timeouts, chat uses canned lines for
 10 minutes before retrying the model. A successful reply resets the breaker.
 
