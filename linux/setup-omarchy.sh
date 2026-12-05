@@ -8,10 +8,15 @@ REPO="${REPO:-$HOME/uno-cli}"
 UNITS="$HOME/.config/systemd/user"
 ENVD="$HOME/.config/uno-bots"
 
-config="${BASH_SOURCE[0]%/*}/bots.conf"
-if [[ ${BASH_SOURCE[0]} != */* ]]; then
-  config=./bots.conf
+# CONFIG=bots-strategy.conf picks another roster in this directory, or give an
+# absolute path. Default: bots.conf beside this script.
+config="${CONFIG:-bots.conf}"
+if [[ $config != /* ]]; then
+  dir="${BASH_SOURCE[0]%/*}"
+  [[ ${BASH_SOURCE[0]} == */* ]] || dir=.
+  config="$dir/$config"
 fi
+[[ -f $config ]] || { echo "no roster at $config" >&2; exit 1; }
 bots=()
 flags=()
 hosts=()
