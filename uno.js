@@ -553,11 +553,16 @@ class Uno {
       }
 
       if (chatter) {
-        // Talk when something happened, otherwise drop in small talk. The
-        // Chatter's own limits keep this from becoming a monologue.
-        if (aggressive) await chatter.reactToHit();
-        else if (card && isAttack(card.name)) await chatter.reactToOwnHit();
-        else if (h.round % 7 === 0) await chatter.smallTalk((s.chat || []).join('\n'));
+        // Talk when something happened, otherwise drop in small talk. Never
+        // awaited: typing a line (and asking a local model for one) must not
+        // hold up the turn. On a loaded box that wait was costing seconds a
+        // turn. The Chatter's own limits keep this from becoming a monologue.
+        const quip =
+          aggressive ? chatter.reactToHit()
+          : card && isAttack(card.name) ? chatter.reactToOwnHit()
+          : h.round % 7 === 0 ? chatter.smallTalk((s.chat || []).join('\n'))
+          : null;
+        quip?.catch(() => {});
       }
 
       try {

@@ -109,8 +109,12 @@ export class Chatter {
   async smallTalk(context = '') {
     if (!this.canSpeak()) return false;
     if (this.llm) {
+      // Claim the slot first, so a slow model cannot be asked twice over.
+      this.last = Date.now();
       const text = await this.llm.reply(context).catch(() => null);
+      this.last = 0;
       if (text) return this.say(text);
+      if (!this.canSpeak()) return false;
     }
     return this.say(pick(SMALL_TALK));
   }
@@ -129,7 +133,10 @@ export class Chatter {
  * never stalls waiting for a model.
  */
 export class LlmVoice {
-  constructor({ url, model = 'qwen3-vl:4b-instruct', timeoutMs = 8000 } = {}) {
+  // A small model on a busy 2-core box can take over a minute, so the wait is
+  // short and the caller falls back to a canned line. Worth having only where
+  // there is CPU to spare.
+  constructor({ url, model = 'qwen3-vl:4b-instruct', timeoutMs = 5000 } = {}) {
     this.url = url.replace(/\/$/, '');
     this.model = model;
     this.timeoutMs = timeoutMs;
