@@ -8,13 +8,15 @@ from this machine. Over SSH the API is local and no service needs changing.
 
   .\tools\summarize-to-omarchy.ps1                  # ship + summarise
   .\tools\summarize-to-omarchy.ps1 -NoModel         # ship only
+  .\tools\summarize-to-omarchy.ps1 -Local           # build digest only
   .\tools\summarize-to-omarchy.ps1 -Host omarchy -Model qwen3-vl:4b-instruct
 #>
 param(
   [string]$RemoteHost = 'omarchy',
   [string]$Model = 'qwen3-vl:4b-instruct',
   [string]$RemoteDir = 'uno-cli/reports',
-  [switch]$NoModel
+  [switch]$NoModel,
+  [switch]$Local
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,6 +53,8 @@ $digest = ($lines -join "`n")
 $localFile = Join-Path $root "logs\report-$stamp.txt"
 Set-Content -LiteralPath $localFile -Value $digest -Encoding utf8
 Write-Output "wrote $localFile"
+
+if ($Local) { return }
 
 # --- ship it -----------------------------------------------------------------
 & ssh $RemoteHost "mkdir -p $RemoteDir"
