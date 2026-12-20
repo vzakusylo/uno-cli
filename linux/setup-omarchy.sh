@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Set up UNO bots as systemd --user services on Omarchy (Arch + Hyprland).
 #
-# Re-running this is safe: it reinstalls deps, rewrites the units and restarts.
+# Re-running reinstalls deps, restarts roster bots and retires extra bots.
 set -euo pipefail
 
 REPO="${REPO:-$HOME/uno-cli}"
@@ -9,8 +9,8 @@ UNITS="$HOME/.config/systemd/user"
 ENVD="$HOME/.config/uno-bots"
 
 # CONFIG=bots-strategy.conf picks another roster in this directory, or give an
-# absolute path. Default: bots.conf beside this script.
-config="${CONFIG:-bots.conf}"
+# absolute path. Default: bots-2.conf beside this script.
+config="${CONFIG:-bots-2.conf}"
 if [[ $config != /* ]]; then
   dir="${BASH_SOURCE[0]%/*}"
   [[ ${BASH_SOURCE[0]} == */* ]] || dir=.
@@ -21,6 +21,7 @@ bots=()
 flags=()
 hosts=()
 guests=()
+declare -A roster=()
 while IFS= read -r line || [[ -n $line ]]; do
   line="${line%$'\r'}"
   [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
@@ -31,6 +32,7 @@ while IFS= read -r line || [[ -n $line ]]; do
     exit 1
   fi
   bots+=("$name")
+  roster[$name]=1
   flags+=("$args")
   if [[ $args =~ (^|[[:space:]])--join([[:space:]]|$) ]]; then
     guests+=("$name")
@@ -38,6 +40,38 @@ while IFS= read -r line || [[ -n $line ]]; do
     hosts+=("$name")
   fi
 done < "$config"
+((${#bots[@]})) || { echo "empty roster at $config" >&2; exit 1; }
+
+retire_extra() {
+  [[ ${KEEP_EXTRA:-0} != 1 ]] || return 0
+  local loaded= unit name link
+  local unit_pattern='^uno-bot@([a-zA-Z0-9_-]+)\.service$'
+  local -A seen=()
+  if ! loaded=$(systemctl --user list-units 'uno-bot@*' --all --plain --no-legend --no-pager); then
+    printf 'Could not list loaded bot units.\n' >&2
+    [[ ${PLAN_ONLY:-0} == 1 ]] || return 1
+  fi
+  {
+    printf '%s\n' "$loaded"
+    for link in "$UNITS"/default.target.wants/uno-bot@*.service; do
+      if [[ -L $link && ${link##*/} =~ $unit_pattern ]]; then
+        printf '%s\n' "${link##*/}"
+      fi
+    done
+  } | while read -r unit _; do
+    [[ $unit =~ $unit_pattern ]] || continue
+    name=${BASH_REMATCH[1]}
+    [[ ! ${roster[$name]+x} && ! ${seen[$name]+x} ]] || continue
+    seen[$name]=1
+    if [[ ${PLAN_ONLY:-0} == 1 ]]; then
+      printf '  Would retire %s\n' "$name"
+    else
+      systemctl --user disable --now "$unit"
+      rm -f -- "$ENVD/$name.env"
+      printf '  Retired %s\n' "$name"
+    fi
+  done
+}
 
 start_delay=25
 if [[ ${PLAN_ONLY:-0} == 1 ]]; then
@@ -51,6 +85,7 @@ if [[ ${PLAN_ONLY:-0} == 1 ]]; then
     printf '  (wait %s seconds)\n' "$start_delay"
     printf '  %s\n' "${guests[@]}"
   fi
+  retire_extra
   exit 0
 fi
 
@@ -102,6 +137,8 @@ if ((${#guests[@]})); then
   sleep "$start_delay"
   start_bots "${guests[@]}"
 fi
+
+retire_extra
 
 step "status"
 systemctl --user --no-pager --plain list-units 'uno-bot@*' || true

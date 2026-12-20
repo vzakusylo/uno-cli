@@ -2,6 +2,37 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chatter, LlmVoice, LIMITS, lines } from '../chat.js';
 
+test('canned banks have enough short, lowercase lines without emoji or fact cues', () => {
+  const minimums = { SMALL_TALK: 20, HIT: 10, HITTING: 10, BYES: 6, HELLOS: 6 };
+  for (const [name, minimum] of Object.entries(minimums)) {
+    assert.ok(lines[name].length >= minimum, name);
+    assert.equal(new Set(lines[name]).size, lines[name].length, name);
+    for (const line of lines[name]) {
+      assert.ok(Array.from(line).length <= 90, line);
+      assert.equal(line, line.toLowerCase(), line);
+      assert.doesNotMatch(line, /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u);
+      assert.doesNotMatch(line, /\b(?:\d{4}|today|yesterday|news|latest)\b/i);
+      if (name === 'HELLOS') assert.match(line, /\bbot\b/);
+    }
+  }
+});
+
+test('canned picks avoid repeating the last sent line in each bank per bot', async () => {
+  const gap = LIMITS.minGapMs + 1;
+  let now = gap;
+  const sent = [];
+  const options = { rnd: () => 0, now: () => now, send: (line) => sent.push(line) };
+  const chat = new Chatter(options);
+  assert.equal(await chat.reactToOwnHit(), true);
+  assert.equal(await chat.reactToOwnHit(), false);
+  now += gap;
+  assert.equal(await chat.reactToHit(), true);
+  now += gap;
+  assert.equal(await chat.reactToOwnHit(), true);
+  assert.equal(await new Chatter(options).reactToOwnHit(), true);
+  assert.deepEqual(sent, [lines.HITTING[0], lines.HIT[0], lines.HITTING[1], lines.HITTING[0]]);
+});
+
 test('Chatter enforces the gap and match cap, and resets for a new match', async () => {
   let now = LIMITS.minGapMs + 1;
   const sent = [];

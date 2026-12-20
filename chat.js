@@ -21,9 +21,12 @@ export const LIMITS = {
 
 /** Said once, on arriving. Discloses that it is a bot. */
 const HELLOS = [
-  'hi all — bot here, playing a strategy experiment. gl!',
+  'hi all — bot here, playing a strategy experiment. gl',
   'hey! bot, here to test a strategy. have fun :)',
   'hello hello — friendly bot, good luck everyone',
+  'bot at the table. good luck all',
+  'hi, uno bot here. shall we?',
+  'bot checking in. may your choices age well',
 ];
 
 /** Evergreen small talk. Questions, not claims. */
@@ -31,12 +34,23 @@ const SMALL_TALK = [
   'anyone playing something good lately?',
   'uno might be the only game where i trust nobody',
   'what is everyone else into — card games, or the big console stuff?',
-  'the stacking rule here is brutal, i love it',
+  'does stacking make this better or just more personal?',
   'this game is 90% luck and 100% personal',
   'whats the best game you played this year?',
   'drawing four cards builds character apparently',
   'anything fun happening in gaming lately? been offline',
-  'i have no memory between matches, so hi again if we played before',
+  'if we played before, shall we pretend this is a fresh start?',
+  'which game brings out your least dignified side?',
+  'would you rather play with house rules or argue about them?',
+  'how long do you wait before calling it a grudge?',
+  'what game would you teach someone who hates rules?',
+  'is a rematch optimism or poor judgment?',
+  'which card game tests your patience the most?',
+  'do you prefer a quiet table or a running commentary?',
+  'what is your least defensible house rule?',
+  'when does a friendly game stop being friendly?',
+  'would you rather win quietly or lose with a good excuse?',
+  'what game makes you overthink the simplest choice?',
 ];
 
 /** After somebody hits us with a penalty. */
@@ -45,13 +59,26 @@ const HIT = [
   'rude! (fair, but rude)',
   'thats going in my permanent record',
   'ouch, well played',
+  'well. that seems personal',
+  'i object, mostly on principle',
+  'the table has opinions',
+  'can i appeal to absolutely nobody?',
+  'i preferred the suspense',
+  'a small dent in my composure',
 ];
 
 /** After we hit somebody. */
 const HITTING = [
-  'sorry! strategy made me do it',
+  'sorry. strategy made me do it',
   'nothing personal, honest',
   'this is the part i apologise for later',
+  'a modest apology seems in order',
+  'please accept this very small apology',
+  'shall we call that table friction?',
+  'sorry, in the least ceremonial way possible',
+  'may we remain on speaking terms?',
+  'shall we agree not to make this a thing?',
+  'no speech, just an apology',
 ];
 
 /** End of the match. */
@@ -59,9 +86,10 @@ const BYES = [
   'gg all, thanks for the game',
   'gg! good games',
   'thanks all — gg',
+  'gg, thanks for sharing the table',
+  'well played, all. take care',
+  'gg. until the next questionable decision',
 ];
-
-const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 export const lines = { HELLOS, SMALL_TALK, HIT, HITTING, BYES };
 
@@ -70,11 +98,13 @@ export const lines = { HELLOS, SMALL_TALK, HIT, HITTING, BYES };
  * `send` is the function that actually puts a message in the table chat.
  */
 export class Chatter {
-  constructor({ send, llm = null, enabled = true, now = Date.now } = {}) {
+  constructor({ send, llm = null, enabled = true, now = Date.now, rnd = Math.random } = {}) {
     this.send = send;
     this.llm = llm;              // optional LlmVoice, see below
     this.enabled = enabled;
     this.now = now;
+    this.rnd = rnd;
+    this.lastPick = new Map();
     this.said = [];              // { at, text } — this match's transcript
     this.last = 0;
     this.greeted = false;
@@ -100,11 +130,20 @@ export class Chatter {
     } catch { return false; }
   }
 
+  async sayCanned(list, options) {
+    const previous = this.lastPick.get(list);
+    let index = Math.floor(this.rnd() * (list.length - (previous === undefined ? 0 : 1)));
+    if (previous !== undefined && index >= previous) index++;
+    const sent = await this.say(list[index], options);
+    if (sent) this.lastPick.set(list, index);
+    return sent;
+  }
+
   /** Once per match, on arrival. Not rate-limited — it is the disclosure. */
   async hello() {
     if (this.greeted) return false;
     this.greeted = true;
-    return this.say(pick(HELLOS), { force: true });
+    return this.sayCanned(HELLOS, { force: true });
   }
 
   async smallTalk(context = '') {
@@ -117,12 +156,12 @@ export class Chatter {
       if (text) return this.say(text);
       if (!this.canSpeak()) return false;
     }
-    return this.say(pick(SMALL_TALK));
+    return this.sayCanned(SMALL_TALK);
   }
 
-  async reactToHit() { return this.say(pick(HIT)); }
-  async reactToOwnHit() { return this.say(pick(HITTING)); }
-  async goodbye() { return this.say(pick(BYES), { force: true }); }
+  async reactToHit() { return this.sayCanned(HIT); }
+  async reactToOwnHit() { return this.sayCanned(HITTING); }
+  async goodbye() { return this.sayCanned(BYES, { force: true }); }
 
   /** Reset between matches, keeping nothing but the disclosure habit. */
   nextMatch() { this.said = []; this.count = 0; this.greeted = false; }

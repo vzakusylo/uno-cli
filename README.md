@@ -184,6 +184,9 @@ instead of the canned ones, falling back to canned on any error. ollama binds
 localhost only, so this is for bots running *on* the machine with ollama — on
 omarchy, not for a Windows bot reaching across the network.
 
+The 12-bot roster uses canned chat: even a 135M model took 30–60 seconds or
+timed out on the loaded two-core box, against a 5-second reply budget.
+
 After three consecutive failures or timeouts, chat uses canned lines for
 10 minutes before retrying the model. A successful reply resets the breaker.
 
@@ -244,9 +247,20 @@ with an unhandled `ENOSPC`, and a "match" that ends within 20 seconds is
 treated as an empty cycle — the loop backs off progressively rather than
 spinning on a stale lobby entry. The launchers rotate their log past 20 MB.
 
-## Eight bots on a Linux box (Omarchy)
+## Bots on a Linux box (Omarchy)
 
-`linux/setup-omarchy.sh` installs all eight bots as `systemd --user` services:
+### Choose a roster
+
+`linux/setup-omarchy.sh` installs the selected roster as `systemd --user`
+services. `bots-2.conf` (the default) runs Echoback and Nightfall; set
+`CONFIG=bots.conf` for eight bots or `CONFIG=bots-strategy.conf` for twelve.
+The default is two because twelve bots spawned 84 Chromium processes on
+the two-core box.
+
+Re-running setup stops and disables bots outside the selected roster and
+removes their per-bot environment files. Set `KEEP_EXTRA=1` to leave them alone.
+
+The eight-bot `bots.conf` roster contains:
 
 | bot | role |
 | --- | --- |
@@ -259,10 +273,10 @@ spinning on a stale lobby entry. The launchers rotate their log past 20 MB.
 | `ronaldo` | hosts a 4-player table and waits up to 30 minutes for humans |
 | `messi` | hosts a 4-player table and waits up to 30 minutes for humans |
 
-Edit `linux/bots.conf` to change the roster or flags. Use one `name|flags`
+Edit the selected roster file to change the roster or flags. Use one `name|flags`
 entry per line; blank lines and lines beginning with `#` are ignored. Preview
-the flags and start order with Bash alone, without installing anything or
-contacting systemd:
+the flags, start order, and any retirements without installing anything or
+changing systemd state:
 
 ```bash
 PLAN_ONLY=1 bash linux/setup-omarchy.sh
@@ -285,7 +299,7 @@ Windows and Omarchy at the same time. Migrate in this order:
    those four in there:
 
    ```bash
-   bash ~/uno-cli/linux/setup-omarchy.sh
+   CONFIG=bots.conf bash ~/uno-cli/linux/setup-omarchy.sh
    ```
 
 `neymar`, `suarez`, `kane`, and `salah` have only ever run on Omarchy, so
