@@ -184,6 +184,9 @@ instead of the canned ones, falling back to canned on any error. ollama binds
 localhost only, so this is for bots running *on* the machine with ollama — on
 omarchy, not for a Windows bot reaching across the network.
 
+After three consecutive failures or timeouts, chat uses canned lines for
+10 minutes before retrying the model. A successful reply resets the breaker.
+
 ## Scores and the private scoreboard
 
 Every finished match appends a line to `logs/scores.jsonl`: bot, strategy,
@@ -209,6 +212,16 @@ Builds a digest of the scores and recent table chat, scps it to
 `~/uno-cli/reports/` on omarchy, and has the small local model there write the
 prose summary. The model runs over SSH rather than being called from Windows,
 because ollama listens on localhost only — nothing on the box needs changing.
+
+Pass `-Local` to write the digest under `logs\` without SSH, SCP, or a model.
+
+## Tests
+
+Run `npm test` for strategy, score, and chat tests, including the LLM circuit
+breaker. The suite needs no network or browser.
+
+Other npm scripts: `npm run strategies` lists the strategies, `npm run scores`
+builds the private scoreboard, and `npm run names` checks bot names.
 
 ## Two bots playing each other non-stop
 

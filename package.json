@@ -4,7 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test",
+    "strategies": "node uno.js --strategies",
+    "scores": "node tools/build-score-page.mjs",
+    "names": "node tools/check-names.mjs"
   },
   "keywords": [],
   "author": "",

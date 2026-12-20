@@ -70,10 +70,11 @@ export const lines = { HELLOS, SMALL_TALK, HIT, HITTING, BYES };
  * `send` is the function that actually puts a message in the table chat.
  */
 export class Chatter {
-  constructor({ send, llm = null, enabled = true } = {}) {
+  constructor({ send, llm = null, enabled = true, now = Date.now } = {}) {
     this.send = send;
     this.llm = llm;              // optional LlmVoice, see below
     this.enabled = enabled;
+    this.now = now;
     this.said = [];              // { at, text } — this match's transcript
     this.last = 0;
     this.greeted = false;
@@ -85,16 +86,16 @@ export class Chatter {
   canSpeak() {
     return this.enabled
       && this.count < LIMITS.perMatch
-      && Date.now() - this.last > LIMITS.minGapMs;
+      && this.now() - this.last > LIMITS.minGapMs;
   }
 
   async say(text, { force = false } = {}) {
     if (!this.enabled || (!force && !this.canSpeak())) return false;
     try {
       await this.send(text);
-      this.last = Date.now();
+      this.last = this.now();
       this.count += 1;
-      this.said.push({ at: new Date().toISOString(), text });
+      this.said.push({ at: new Date(this.last).toISOString(), text });
       return true;
     } catch { return false; }
   }
@@ -110,7 +111,7 @@ export class Chatter {
     if (!this.canSpeak()) return false;
     if (this.llm) {
       // Claim the slot first, so a slow model cannot be asked twice over.
-      this.last = Date.now();
+      this.last = this.now();
       const text = await this.llm.reply(context).catch(() => null);
       this.last = 0;
       if (text) return this.say(text);
@@ -127,22 +128,54 @@ export class Chatter {
   nextMatch() { this.said = []; this.count = 0; this.greeted = false; }
 }
 
+const FAILURE_LIMIT = 3;
+const COOLDOWN_MS = 10 * 60 * 1000;
+
 /**
  * Optional: let a small local model on omarchy write the casual lines, over
- * ollama's HTTP API. Falls back to the canned lines on any error, so a bot
- * never stalls waiting for a model.
+ * ollama's HTTP API. Falls back to canned lines on errors or timeouts.
  */
 export class LlmVoice {
   // A small model on a busy 2-core box can take over a minute, so the wait is
   // short and the caller falls back to a canned line. Worth having only where
   // there is CPU to spare.
-  constructor({ url, model = 'qwen3-vl:4b-instruct', timeoutMs = 5000 } = {}) {
+  constructor({
+    url, model = 'qwen3-vl:4b-instruct', timeoutMs = 5000,
+    fetch: request = globalThis.fetch, now = Date.now, log = console.warn,
+  } = {}) {
     this.url = url.replace(/\/$/, '');
     this.model = model;
     this.timeoutMs = timeoutMs;
+    this.request = request;
+    this.now = now;
+    this.log = log;
+    this.failures = 0;
+    this.retryAt = null;
+    this.pending = false;
   }
 
   async reply(context = '') {
+    if (this.pending || (this.retryAt !== null && this.now() < this.retryAt)) return null;
+    this.pending = true;
+    let text;
+    try {
+      text = await this.generate(context);
+    } finally {
+      this.pending = false;
+    }
+    if (text) {
+      if (this.retryAt !== null) this.log('LLM circuit breaker closed');
+      this.failures = 0;
+      this.retryAt = null;
+    } else if (++this.failures >= FAILURE_LIMIT) {
+      const opening = this.retryAt === null;
+      this.retryAt = this.now() + COOLDOWN_MS;
+      if (opening) this.log('LLM circuit breaker opened; using canned chat for 10 minutes');
+    }
+    return text;
+  }
+
+  async generate(context) {
     const prompt =
       'You are a friendly bot chatting in the text chat of an online UNO game. ' +
       'Write ONE short casual line, under 90 characters, lowercase, no emoji, no hashtags. ' +
@@ -154,7 +187,7 @@ export class LlmVoice {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
     try {
-      const r = await fetch(`${this.url}/api/generate`, {
+      const r = await this.request(`${this.url}/api/generate`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
